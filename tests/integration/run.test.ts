@@ -1,13 +1,22 @@
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import * as path from "path";
 import * as fs from "fs";
+import * as os from "os";
 import { Orchestrator } from "../../src/core/orchestrator.js";
+import { PlaywrightAdapter } from "../../src/adapters/browser/playwright-adapter.js";
+import { runTaskCommand } from "../../src/cli/commands/run-task.js";
 
 describe("Orchestrator Integration Run", () => {
+  let sandbox: string;
+  const originalEnv = { ...process.env };
+
   beforeAll(() => {
-    process.env.GAIA_OPERATOR_HOME = ".gaia-operator-test";
-    process.env.MARKETING_TASKS_PATH = ".";
+    // Keep run artifacts and the marketing-tasks sync out of the repository worktree.
+    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "gaia-operator-run-"));
+    process.env.GAIA_OPERATOR_HOME = path.join(sandbox, "home");
+    process.env.MARKETING_TASKS_PATH = path.join(sandbox, "marketing-tasks");
     process.env.GAIA_OPERATOR_ALLOW_SIMULATION = "true";
+    fs.mkdirSync(process.env.MARKETING_TASKS_PATH, { recursive: true });
 
     // Mock global.fetch to guarantee reproducible test execution
     global.fetch = vi.fn().mockImplementation((url: string) => {
@@ -61,6 +70,15 @@ describe("Orchestrator Integration Run", () => {
     });
   });
 
+  afterAll(() => {
+    process.env = originalEnv;
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
   it("should successfully execute task and create artifacts", async () => {
     const taskPath = path.resolve(__dirname, "../fixtures/reddit-task.json");
     const orchestrator = new Orchestrator();
@@ -89,5 +107,49 @@ describe("Orchestrator Integration Run", () => {
       expect(traceData.task_id).toBe("test-task-id");
       expect(traceData.steps.length).toBeGreaterThan(0);
     }
+  });
+
+  it("never reports a failed run as successful, in the result or the marketing-tasks sync", async () => {
+    // Simulate the real cloud failure: the pinned Playwright browser build is missing.
+    const launch = vi
+      .spyOn(PlaywrightAdapter.prototype, "init")
+      .mockRejectedValue(new Error("browserType.launch: Executable doesn't exist (fixture)"));
+    try {
+      const taskPath = path.resolve(__dirname, "../fixtures/reddit-task.json");
+      const result = await new Orchestrator().runTask(taskPath);
+
+      expect(result.status).toBe("failed");
+      expect(result.recommended_next_action).not.toMatch(/completed successfully/i);
+      expect(result.recommended_next_action).toMatch(/failed/i);
+      expect(result.recommended_next_action).toContain("trace.json");
+
+      const synced = JSON.parse(
+        fs.readFileSync(
+          path.join(process.env.MARKETING_TASKS_PATH!, "queue", "completed", "test-task-id_result.json"),
+          "utf-8"
+        )
+      );
+      expect(synced.status).toBe("failed");
+      expect(synced.recommended_next_action).not.toMatch(/completed successfully/i);
+    } finally {
+      launch.mockRestore();
+    }
+  });
+
+  it("run-task exits nonzero when the run fails and zero when it completes", async () => {
+    const taskPath = path.resolve(__dirname, "../fixtures/reddit-task.json");
+    const launch = vi
+      .spyOn(PlaywrightAdapter.prototype, "init")
+      .mockRejectedValue(new Error("browserType.launch: Executable doesn't exist (fixture)"));
+    try {
+      await runTaskCommand(taskPath);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      launch.mockRestore();
+    }
+
+    process.exitCode = undefined;
+    await runTaskCommand(taskPath);
+    expect(process.exitCode).toBeUndefined();
   });
 });
