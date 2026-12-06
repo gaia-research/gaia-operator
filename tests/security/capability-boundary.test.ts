@@ -30,6 +30,7 @@ import { RedditReportBuilder } from "../../src/harnesses/reddit-research/report.
 import { quotedBlock } from "../../src/core/artifact-writer.js";
 import { CommunityInteractionHarness } from "../../src/harnesses/community-interaction/index.js";
 import { QueueEntryAdapter } from "../../src/adapters/filesystem/queue-entry-adapter.js";
+import { validateQueueEntryCommand, runQueueEntryCommand } from "../../src/cli/commands/queue-commands.js";
 import { isSafePermalink, canonicalPermalink } from "../../src/adapters/reddit/reddit-api-adapter.js";
 import { PlaywrightAdapter, isBlockedRequestUrl } from "../../src/adapters/browser/playwright-adapter.js";
 import { RedditBrowserAdapter } from "../../src/adapters/reddit/reddit-browser-adapter.js";
@@ -625,6 +626,55 @@ describe("queue entries cannot widen authority", () => {
   it("blocks allow_post while public writes are disabled", async () => {
     const result = await runQueue("allow-post.md");
     expect(result.status).toBe("failed");
+  });
+
+  function captureConsole() {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => { out.push(args.join(" ")); });
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => { out.push(args.join(" ")); });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    return out;
+  }
+
+  it.each([
+    ["l5-ceiling.md", /L5 is prohibited|captcha/i],
+    ["allow-post.md", /ENABLE_PUBLIC_WRITE=false/],
+    ["string-auto-post.md", /auto_reply|automation|blocked/i]
+  ])("validate-queue-entry preflight refuses %s with the policy reason", (file, reason) => {
+    const out = captureConsole();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    expect(() => validateQueueEntryCommand(path.join(FIXTURES, "queue", file))).toThrow("process.exit(1)");
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(out.some((line) => line.includes("Derived task schema is valid!"))).toBe(false);
+    expect(out.some((line) => line.startsWith("Policy violation:") && reason.test(line))).toBe(true);
+  });
+
+  it("validate-queue-entry still passes a benign research entry", () => {
+    const dir = fs.mkdtempSync(path.join(sandbox, "q-ok-"));
+    const file = path.join(dir, "benign.md");
+    fs.writeFileSync(file, "---\nid: benign-research\ntitle: Benign research\nchannel: reddit\n---\nResearch body text.\n");
+    const out = captureConsole();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("process.exit called");
+    }) as never);
+    validateQueueEntryCommand(file);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(out.some((line) => line.includes("Task policy check passed."))).toBe(true);
+  });
+
+  it("run-queue-entry exits nonzero for a policy-refused entry", async () => {
+    captureConsole();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      await runQueueEntryCommand(path.join(FIXTURES, "queue", "l5-ceiling.md"));
+      expect(process.exitCode).toBe(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = undefined;
+    }
   });
 
   it("rejects a path-traversal id at validation and at the filesystem boundary", () => {

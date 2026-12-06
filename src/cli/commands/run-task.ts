@@ -15,6 +15,11 @@ export async function runTaskCommand(taskFile: string): Promise<void> {
     console.log(`Approval Required: ${result.approval_required ? "YES" : "NO"}`);
     console.log(`Blocked: ${result.blocked ? "YES" : "NO"}`);
     console.log(`Next Recommendation: ${result.recommended_next_action}`);
+    if (result.status === "failed") {
+      // A failed run must not look like success to callers (Hermes, scripts).
+      // Blocked runs keep exit code 0; their exit code is an open owner decision.
+      process.exitCode = 1;
+    }
     
     console.log("\nExported Artifacts:");
     for (const [key, val] of Object.entries(result.artifacts)) {
