@@ -168,11 +168,13 @@ export class Orchestrator {
       approval_required: approvalRequired,
       artifacts,
       blocked: !!blockedState,
-      recommended_next_action: blockedState 
-        ? blockedState.recommended_human_action
-        : approvalRequired
-          ? `Review proposed draft replies in: ${artifacts.approval_request}`
-          : "Task completed successfully. No further action needed."
+      recommended_next_action: status === "failed"
+        ? `Task failed and did not complete. Inspect the recorded error in ${artifacts.trace ?? artifacts.report ?? this.store.getArtifactsDir(task.id)} before retrying.`
+        : blockedState
+          ? blockedState.recommended_human_action
+          : approvalRequired
+            ? `Review proposed draft replies in: ${artifacts.approval_request}`
+            : "Task completed successfully. No further action needed."
     };
 
     // 6. Sync back to marketing-tasks

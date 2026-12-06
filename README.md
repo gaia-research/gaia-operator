@@ -136,6 +136,8 @@ pnpm operator run-queue-entry ../marketing-tasks/queue/<task>.md
 
 Hermes should treat `validate-queue-entry` as the preflight step. If validation fails, do not run the task. Fix the queue entry or report the blocker back to `marketing-tasks`.
 
+`validate-queue-entry` applies the same policy gate as a run and exits 1 on a schema or policy failure. `run-task` and `run-queue-entry` exit 1 when the run status is `failed`; a `blocked` run currently exits 0, so read its `Status` and `blocked` fields before syncing.
+
 ### What Hermes May Do
 
 Hermes may:

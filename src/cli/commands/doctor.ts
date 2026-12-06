@@ -22,6 +22,24 @@ export async function doctorCommand(): Promise<void> {
     console.log("Playwright NPM Package: Not Found");
   }
 
+  // 2b. Browser executable check (read-only: never installs or downloads).
+  // The npm package can be present while the browser build it pins is missing,
+  // in which case every run-task fails at launch.
+  if (playwrightInstalled) {
+    let browserPath = "";
+    try {
+      browserPath = require("playwright").chromium.executablePath();
+    } catch {
+      browserPath = "";
+    }
+    if (browserPath && fs.existsSync(browserPath)) {
+      console.log(`Playwright Chromium Executable: Found (${browserPath})`);
+    } else {
+      console.log(`Playwright Chromium Executable: Missing${browserPath ? ` (expected at ${browserPath})` : ""}`);
+      console.log("  -> Run 'npx playwright install chromium' before run-task, or runs will fail at browser launch.");
+    }
+  }
+
   // 3. Hermes availability
   let hermesAvailable = false;
   try {

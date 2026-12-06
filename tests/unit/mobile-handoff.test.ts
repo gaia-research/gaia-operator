@@ -95,6 +95,17 @@ describe("Mobile Handoff Harness Unit Tests", () => {
     expect(res.passed).toBe(true);
   });
 
+  // Regression for ab8bbae: voice files shape tone but must never leak an
+  // internal marker such as "[Nova Tone]" into a draft that reaches the clipboard.
+  it("never prefixes a generated draft with an internal voice marker", () => {
+    const task = MobileHandoffTaskSchema.parse(validTaskPayload);
+    const draftText = generateDraft(task, "# Nova persona\nWarm, precise.", "# Soul\nBe useful.");
+    expect(draftText.length).toBeGreaterThan(0);
+    expect(draftText).not.toContain("[Nova Tone]");
+    expect(draftText).not.toMatch(/^\s*\[/);
+    expect(draftText).toBe(generateDraft(task));
+  });
+
   // Fix 2 test: platform/URL compatibility checks
   it("should reject task if target URL does not match platform", () => {
     const mismatchedReddit = {
